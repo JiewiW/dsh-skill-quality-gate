@@ -18,6 +18,7 @@ SKILL.md 质量门禁插件：把"写技能靠模型自觉"变成系统强制。
 
 - 插件**只能观察不能事前拦截**：turn 边界经 `ctx.on("session/event")`；被写文件路径取自 `tool/call` 事件的 `arguments.file_path`；`agent/pre-step` 的 payload 不含待执行工具名与路径。
 - 下一 turn 注入经 `agent/pre-step` waterfall 的 `decision.messages`，落盘为 **user/message**，不是 system/message。
+- 注入帧显式声明 `source = { kind: 'plugin:dsh-skill-quality-gate', plugin: 'dsh-skill-quality-gate', form: 'latest' }`（billion-context 注入帧规范）：lint 缺口提示是状态清单，旧帧可压、最新一条保留，且不会被误判为真人消息抢占用户轮保护窗。
 - 不使用 `agent/turn-stopping` 做硬阻断（其返回值不参与 turn 结束判定），不引用已删除的 `agent/soft-cut`。
 
 ## 安装（profile 本地开发，file: 依赖）

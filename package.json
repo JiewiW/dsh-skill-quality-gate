@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-quality-gate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SKILL.md 质量门禁：skill-authoring 运行期技能 + turn/end 后置 lint 注入 + 规则增删事务 CLI + 确定性 linter + 触发回归，一个插件包交付",
   "keywords": [
     "dsh",

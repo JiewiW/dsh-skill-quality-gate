@@ -193,6 +193,21 @@ export function createTurnEndLintController(options = {}) {
 }
 
 /**
+ * 注入帧 source 声明（billion-context docs/form-spec.md）。
+ *
+ * 缺 source 的裸 user 消息会被压缩引擎判成真人消息，抢占「最新用户轮」保护窗：
+ * 真正的用户提问反而失去保护，注入帧本身也被误当成对话意图。
+ * 这里显式补 plugin 身份与 `form: "latest"`：lint 缺口提示是下一 turn 的状态
+ * 清单，旧帧可压；但缺口未修时本插件不会自动重发，最新一条必须保留，否则
+ * 这份唯一的修复指引会静默消失。
+ */
+const INJECTION_SOURCE = Object.freeze({
+  kind: 'plugin:dsh-skill-quality-gate',
+  plugin: 'dsh-skill-quality-gate',
+  form: 'latest'
+})
+
+/**
  * 把控制器接到 dsh 插件上下文上。
  * @param {object} ctx - dsh 插件上下文。
  * @param {object} [options] - 传给 createTurnEndLintController 的配置。
@@ -213,7 +228,8 @@ export function installSkillLintTurnEndPlugin(ctx, options = {}) {
       if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
       const notice = {
         role: 'user',
-        content: [{ type: 'text', text: injections.join('\n\n') }]
+        content: [{ type: 'text', text: injections.join('\n\n') }],
+        source: { ...INJECTION_SOURCE }
       }
       return { ...decision, messages: [...decision.messages, notice] }
     })
@@ -238,10 +254,10 @@ const SELF_TEST_DEFECTIVE_SKILL = [
 
 // ── 自检：验证「路径提取 → 落盘 → 检查 → 缺口 → 注入文本」全链路 ─────────
 if (process.argv.includes('--self-test')) {
-  const observed = runSelfTest()
+  const observed = await runSelfTest()
   if (observed.failures.length === 0) {
-    console.log('SELF-TEST PASS: 路径提取 / 非技能文件排除 / turn 边界 / 退出码 / 缺口行 / 注入文本 全部符合预期')
-    console.log(`  观测：checked=${observed.stats.checked} failed=${observed.stats.failed} gaps=${observed.gapLines.length}`)
+    console.log('SELF-TEST PASS: 路径提取 / 非技能文件排除 / turn 边界 / 退出码 / 缺口行 / 注入文本 / source.form 全部符合预期')
+    console.log(`  观测：checked=${observed.stats.checked} failed=${observed.stats.failed} gaps=${observed.gapLines.length} form=${observed.form}`)
     process.exit(0)
   }
   console.log('SELF-TEST FAIL:')
@@ -250,10 +266,11 @@ if (process.argv.includes('--self-test')) {
 }
 
 /**
- * 走完整链路做自检：造缺陷文件 → 走 turn/start…turn/end → 取注入文本。
- * @returns {object} 观测值，含 failures 数组。
+ * 走完整链路做自检：造缺陷文件 → 走 turn/start…turn/end → 取注入文本，
+ * 再经真实 install 出来的 pre-step 通道验证注入帧 source/form 声明。
+ * @returns {Promise<object>} 观测值，含 failures 数组。
  */
-function runSelfTest() {
+async function runSelfTest() {
   const failures = []
   const tmpDir = mkdtempSync(join(tmpdir(), 'skill-lint-turnend-'))
   const defectivePath = join(tmpDir, 'SKILL.md')
@@ -286,10 +303,35 @@ function runSelfTest() {
   if (!/FAIL /.test(injectionText)) failures.push('注入文本不含具体缺口行')
   if (!/退出码 1/.test(injectionText)) failures.push('注入文本未含退出码')
 
+  // ── 注入帧 source/form 契约：走 install 的真实 pre-step 通道 ──────────────
+  const handlers = new Map()
+  const mockCtx = {
+    on(name, handler) {
+      handlers.set(name, handler)
+      return () => {}
+    }
+  }
+  installSkillLintTurnEndPlugin(mockCtx)
+  const emit = (event) => handlers.get('session/event')(null, event)
+  emit({ type: 'turn/start', data: { turn: 1 } })
+  emit({ type: 'tool/call', data: { name: 'edit', arguments: JSON.stringify({ file_path: defectivePath }) } })
+  emit({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  const decision = await handlers.get('agent/pre-step')(
+    { turn: 1, step: 1 },
+    () => Promise.resolve({ kind: 'enter', messages: [] })
+  )
+  const notice = decision?.messages?.[0]
+  const source = notice?.source ?? {}
+  if (notice?.role !== 'user') failures.push('pre-step 注入帧不是 user 消息')
+  if (source.kind !== 'plugin:dsh-skill-quality-gate') failures.push(`注入帧 source.kind 错误：${source.kind}`)
+  if (source.plugin !== 'dsh-skill-quality-gate') failures.push(`注入帧 source.plugin 错误：${source.plugin}`)
+  if (source.form !== 'latest') failures.push(`注入帧 source.form 应为 latest，实际 ${source.form}`)
+
   rmSync(tmpDir, { recursive: true, force: true })
   return {
     failures,
     stats: controller.stats,
-    gapLines: collectGapLines(injectionText)
+    gapLines: collectGapLines(injectionText),
+    form: source.form
   }
 }
