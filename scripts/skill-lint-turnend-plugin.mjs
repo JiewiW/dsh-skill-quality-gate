@@ -193,7 +193,7 @@ export function createTurnEndLintController(options = {}) {
 }
 
 /**
- * 注入帧 source 声明（billion-context docs/form-spec.md）。
+ * 注入帧 source 声明（dsh-proactive-compaction docs/form-spec.md）。
  *
  * 缺 source 的裸 user 消息会被压缩引擎判成真人消息，抢占「最新用户轮」保护窗：
  * 真正的用户提问反而失去保护，注入帧本身也被误当成对话意图。
